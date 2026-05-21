@@ -4,97 +4,56 @@ Reduces code duplication across PDF modules
 """
 
 from pathlib import Path
-from PyPDF2 import PdfReader, PdfWriter
+from pypdf import PdfReader, PdfWriter
 from utils.logger import setup_logger
-
 logger = setup_logger()
 
 
 def parse_page_selection(input_str, max_pages):
-    """
-    Parse user input like '1,3,5-8' into set of page numbers
-    Supports both individual pages and ranges
-    
-    Args:
-        input_str: User input string (e.g., '1,3-5,8')
-        max_pages: Maximum page number available
-        
-    Returns:
-        set: Valid 1-based page numbers
-        
-    Example:
-        >>> parse_page_selection('1,3-5', 10)
-        {1, 3, 4, 5}
-    """
+    """تحويل المدخلات النصية إلى أرقام صفحات صالحة"""
     pages = set()
-    parts = input_str.replace(' ', '').split(',')
+    # تنظيف النص وتقسيمه
+    parts = [p.strip() for p in input_str.split(',') if p.strip()]
     
     for part in parts:
-        if not part:
-            continue
-            
-        if '-' in part:
-            # Range: e.g., "5-8"
-            try:
-                range_parts = part.split('-')
-                if len(range_parts) != 2:
-                    continue
-                start, end = int(range_parts[0]), int(range_parts[1])
-                
-                if start > end:
-                    start, end = end, start
-                    
-                for p in range(start, end + 1):
-                    if 1 <= p <= max_pages:
-                        pages.add(p)
-            except (ValueError, AttributeError):
-                logger.warning(f"Invalid page range: {part}")
-                continue
-        else:
-            # Single page
-            try:
+        try:
+            if '-' in part:
+                start_str, end_str = part.split('-')
+                start, end = int(start_str), int(end_str)
+                # ترتيب النطاق إذا كان عكسياً
+                start, end = min(start, end), max(start, end)
+                # إضافة الصفحات ضمن النطاق المتاح فقط
+                for p in range(max(1, start), min(end, max_pages) + 1):
+                    pages.add(p)
+            else:
                 p = int(part)
                 if 1 <= p <= max_pages:
                     pages.add(p)
                 else:
-                    logger.warning(f"Page {p} out of range (1-{max_pages})")
-            except ValueError:
-                logger.warning(f"Invalid page number: {part}")
-                continue
-    
-    return pages
-
+                    logger.warning(f"⚠️ Page {p} ignored (Out of range 1-{max_pages})")
+        except ValueError:
+            logger.warning(f"❌ Skipping invalid input: {part}")
+            continue
+            
+    return sorted(list(pages)) # إعادة قائمة مرتبة أسهل للمعالجة
 
 def is_valid_pdf(file_path):
-    """
-    Validate if file is a readable PDF
-    
-    Args:
-        file_path: Path to check
-        
-    Returns:
-        tuple: (is_valid: bool, error_message: str)
-    """
-    file_path = Path(file_path)
-    
-    if not file_path.exists():
-        return False, f"File not found: {file_path}"
-    
-    if file_path.suffix.lower() != '.pdf':
-        return False, f"Not a PDF file: {file_path.name}"
+    """التحقق من صحة ملف الـ PDF قبل فتحه"""
+    path = Path(file_path)
+    if not path.exists(): return False, "File not found"
+    if path.suffix.lower() != '.pdf': return False, "Not a PDF extension"
     
     try:
-        with open(file_path, 'rb') as f:
+        # استخدام context manager لضمان إغلاق الملف فوراً
+        with path.open('rb') as f:
             reader = PdfReader(f)
-            num_pages = len(reader.pages)
-            
-        if num_pages == 0:
-            return False, "PDF has no pages"
-            
-        return True, ""
+            # محاولة الوصول لأول صفحة للتأكد أن الملف غير مشفر أو تالف
+            if len(reader.pages) > 0:
+                _ = reader.pages[0] 
+                return True, ""
+            return False, "Empty PDF"
     except Exception as e:
-        return False, f"Cannot read PDF: {str(e)}"
-
+        return False, f"Corrupted or Encrypted: {str(e)}"
 
 def get_pdf_page_count(file_path):
     """
@@ -221,6 +180,53 @@ def rotate_pdf_pages(input_pdf, output_pdf, rotation_degrees, page_numbers=None)
         error_msg = f"Error rotating PDF: {str(e)}"
         logger.error(error_msg)
         return False, error_msg, 0
+
+
+def split_pdfs_in_folder(input_folder, output_folder, pages_per_file, naming_pattern="split_{number}_{part}"):
+    """
+    Split each PDF in input_folder into chunks of pages_per_file pages.
+
+    Returns:
+        dict: processed, splits, failed counts
+    """
+    input_folder = Path(input_folder)
+    output_folder = Path(output_folder)
+    output_folder.mkdir(parents=True, exist_ok=True)
+
+    stats = {"processed": 0, "splits": 0, "failed": 0}
+    pdf_files = sorted(input_folder.glob("*.pdf"))
+
+    for file_idx, pdf_file in enumerate(pdf_files, 1):
+        try:
+            reader = PdfReader(str(pdf_file))
+            total_pages = len(reader.pages)
+            num_parts = (total_pages + pages_per_file - 1) // pages_per_file
+
+            for part_num in range(num_parts):
+                start_page = part_num * pages_per_file
+                end_page = min((part_num + 1) * pages_per_file, total_pages)
+
+                output_name = naming_pattern.format(
+                    number=file_idx,
+                    part=part_num + 1,
+                )
+                output_file = output_folder / f"{output_name}.pdf"
+
+                writer = PdfWriter()
+                for page_num in range(start_page, end_page):
+                    writer.add_page(reader.pages[page_num])
+
+                with open(output_file, "wb") as out:
+                    writer.write(out)
+                stats["splits"] += 1
+
+            stats["processed"] += 1
+            logger.info(f"Split {pdf_file.name} into {num_parts} parts")
+        except Exception as e:
+            stats["failed"] += 1
+            logger.error(f"Failed to split {pdf_file.name}: {e}")
+
+    return stats
 
 
 def get_duplicate_filename(target_path):

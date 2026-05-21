@@ -117,6 +117,18 @@ When in doubt, reference:
 
 ---
 
-*Last Updated: [Current Date]*
+## 📋 TOOL CHANGE CHECKLIST
+
+When adding or modifying a tool module:
+
+1. Implement `get_options()` and `execute(options, dry_run=False)` in the module
+2. Register metadata in `src/utils/tool_registry.py`
+3. Add entry to `MENU_OPTIONS` in `src/main.py`
+4. Update `docs/CAPABILITIES.md` (index, detail, changelog)
+5. Update `README.md` feature list if user-facing
+
+---
+
+*Last Updated: 2026-05-18*
 *Project: NGO Automation Toolkit*
 *Developer: Data Officer*

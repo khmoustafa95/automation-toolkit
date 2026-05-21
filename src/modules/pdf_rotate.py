@@ -1,149 +1,78 @@
-"""
-PDF Rotation Automation
-Rotate pages in PDF files (with minimum page requirement)
-"""
+"""PDF Rotation — rotate pages in PDF files."""
 
 from pathlib import Path
 import sys
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from utils.logger import setup_logger
 from utils.path_picker import get_path_input
+from utils.pdf_utils import rotate_pdf_pages, get_pdf_page_count
+from utils.ui_helpers import confirm, print_banner, print_summary
 
 logger = setup_logger()
 
-try:
-    from PyPDF2 import PdfReader, PdfWriter
-    PYPDF_AVAILABLE = True
-except ImportError:
-    PYPDF_AVAILABLE = False
+
+def get_options(interactive=True):
+    opts = {}
+    if interactive:
+        print_banner("PDF ROTATION TOOL")
+        opts["input_folder"] = get_path_input("Select input folder (PDFs)", is_folder=True)
+        if not opts["input_folder"]:
+            return None
+        opts["output_folder"] = get_path_input("Select output folder", is_folder=True)
+        if not opts["output_folder"]:
+            return None
+        try:
+            opts["rotation"] = int(input("Rotation degrees (90, 180, 270): ").strip())
+        except ValueError:
+            print("Invalid number.")
+            return None
+        if opts["rotation"] not in (90, 180, 270):
+            print("Rotation must be 90, 180, or 270.")
+            return None
+        min_in = input("Minimum pages required [8]: ").strip()
+        opts["min_pages"] = int(min_in) if min_in else 8
+        if not confirm("Proceed with rotation?"):
+            return None
+    return opts
+
+
+def execute(options, dry_run=False):
+    input_folder = Path(options["input_folder"])
+    output_folder = Path(options["output_folder"])
+    rotation = int(options["rotation"])
+    min_pages = int(options.get("min_pages", 8))
+    output_folder.mkdir(parents=True, exist_ok=True)
+
+    stats = {"processed": 0, "skipped": 0, "failed": 0}
+    pdf_files = list(input_folder.glob("*.pdf"))
+
+    if dry_run:
+        return {"dry_run": True, "files": len(pdf_files), "rotation": rotation}
+
+    for pdf_file in pdf_files:
+        num_pages = get_pdf_page_count(pdf_file)
+        if num_pages < min_pages:
+            stats["skipped"] += 1
+            continue
+        out_file = output_folder / f"rotated_{pdf_file.name}"
+        ok, msg, _ = rotate_pdf_pages(pdf_file, out_file, rotation)
+        if ok:
+            stats["processed"] += 1
+        else:
+            stats["failed"] += 1
+            logger.error(f"Rotate failed {pdf_file.name}: {msg}")
+
+    print_summary(stats)
+    logger.info(f"PDF rotate: {stats}")
+    return stats
 
 
 def run():
-    """Rotate pages in PDFs from a folder"""
-    print("\n" + "="*50)
-    print("🔄 PDF ROTATION TOOL")
-    print("="*50 + "\n")
-    
-    if not PYPDF_AVAILABLE:
-        print("❌ PyPDF2 is not installed!")
-        print("💡 Install it with: pip install pypdf2\n")
-        return
-    
-    # Get input folder path
-    input_path = get_path_input("📂 Select input folder (PDFs)", allow_picker=True, is_folder=True)
-    
-    if not input_path:
-        print("❌ No input folder selected!\n")
-        return
-    
-    if not input_path.is_dir():
-        print("❌ Invalid input folder!\n")
-        logger.warning(f"Invalid input path: {input_path}")
-        return
-    
-    # Get output folder path
-    output_path = get_path_input("📂 Select output folder", allow_picker=True, is_folder=True)
-    
-    if not output_path:
-        print("❌ No output folder selected!\n")
-        return
-    
-    if not output_path.is_dir():
-        print("❌ Invalid output folder!\n")
-        logger.warning(f"Invalid output path: {output_path}")
-        return
-    
-    # Get rotation degree
-    try:
-        rotate_degree = int(input("\n🔢 Enter rotation degree (90, 180, 270): ").strip())
-        if rotate_degree not in [90, 180, 270]:
-            print("❌ Rotation degree must be 90, 180, or 270!\n")
-            return
-    except ValueError:
-        print("❌ Invalid input! Please enter a number.\n")
-        return
-    
-    # Get minimum page threshold
-    min_pages = 8
-    try:
-        custom_min = input(f"\n📖 Minimum pages required (default {min_pages}): ").strip()
-        if custom_min:
-            min_pages = int(custom_min)
-    except ValueError:
-        print(f"⚠️  Invalid input, using default: {min_pages}")
-    
-    # Find PDF files
-    pdf_files = list(input_path.glob("*.pdf"))
-    
-    if not pdf_files:
-        print("⚠️  No PDF files found in this folder!\n")
-        return
-    
-    # Display files
-    print(f"\n📄 Found {len(pdf_files)} PDF file(s):")
-    for idx, pdf in enumerate(pdf_files[:5], 1):
-        print(f"   {idx}. {pdf.name}")
-    if len(pdf_files) > 5:
-        print(f"   ... and {len(pdf_files) - 5} more")
-    
-    # Confirm
-    print(f"\n📝 Will rotate {len(pdf_files)} PDF(s) by {rotate_degree}°")
-    print(f"⚠️  Files with < {min_pages} pages will be skipped")
-    confirm = input("Proceed? (y/n): ").strip().lower()
-    
-    if confirm != 'y':
-        print("❌ Operation cancelled.\n")
-        return
-    
-    # Process PDFs
-    print("\n🔄 Processing PDFs...\n")
-    processed_count = 0
-    skipped_count = 0
-    failed_count = 0
-    
-    for idx, pdf_file in enumerate(pdf_files, 1):
-        try:
-            with open(pdf_file, 'rb') as file:
-                pdf_reader = PdfReader(file)
-                num_pages = len(pdf_reader.pages)
-                
-                # Check minimum page requirement
-                if num_pages < min_pages:
-                    print(f"  ⏭️  Skipped: {pdf_file.name} ({num_pages} pages < {min_pages})")
-                    skipped_count += 1
-                    logger.info(f"Skipped {pdf_file.name}: {num_pages} pages (< {min_pages} min)")
-                    continue
-                
-                # Rotate all pages
-                pdf_writer = PdfWriter()
-                for page in pdf_reader.pages:
-                    page.rotate(rotate_degree)
-                    pdf_writer.add_page(page)
-                
-                # Write output
-                output_file = output_path / f"rotated_{pdf_file.name}"
-                with open(output_file, 'wb') as out:
-                    pdf_writer.write(out)
-                
-                print(f"  ✅ {idx}/{len(pdf_files)}: {pdf_file.name}")
-                processed_count += 1
-                logger.info(f"Rotated {pdf_file.name}: {num_pages} pages by {rotate_degree}°")
-        
-        except Exception as e:
-            print(f"  ❌ Failed: {pdf_file.name} ({e})")
-            failed_count += 1
-            logger.error(f"Rotation failed for {pdf_file.name}: {e}")
-    
-    # Summary
-    print(f"\n{'='*50}")
-    print(f"🎉 Summary:")
-    print(f"  ✅ Processed: {processed_count}")
-    print(f"  ⏭️  Skipped:   {skipped_count}")
-    print(f"  ❌ Failed:    {failed_count}")
-    print(f"{'='*50}\n")
-    
-    logger.info(f"PDF Rotate complete: {processed_count} processed, {skipped_count} skipped, {failed_count} failed")
+    opts = get_options()
+    if opts:
+        execute(opts)
 
 
 if __name__ == "__main__":

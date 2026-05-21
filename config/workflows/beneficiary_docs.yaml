@@ -1,0 +1,11 @@
+title: Beneficiary Document Pipeline
+description: Rename PDFs, combine into one report, then organize by name.
+steps:
+  - tool: pdf_rename
+    options:
+      prefix: beneficiary
+  - tool: pdf_combine
+    options:
+      output_name: combined_report
+  - tool: file_organizer
+    options: {}

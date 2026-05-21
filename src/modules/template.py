@@ -1,6 +1,13 @@
 """
 Template for new automation scripts
 Copy this file and modify for each new script
+
+CHECKLIST when adding/changing a tool:
+  1. Implement get_options() and execute(options, dry_run=False)
+  2. Register in src/utils/tool_registry.py
+  3. Add MENU_OPTIONS entry in src/main.py
+  4. Update docs/CAPABILITIES.md (index + detail + changelog)
+  5. Update README.md feature list
 """
 
 from pathlib import Path

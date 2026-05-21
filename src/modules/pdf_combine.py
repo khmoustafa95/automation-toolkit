@@ -1,95 +1,81 @@
-"""
-PDF Combining Automation
-Merges multiple PDFs into one
-"""
+#!/usr/bin/env python3
+"""Merge multiple PDFs in a folder into one document."""
 
-from pathlib import Path
 import sys
-sys.path.insert(0, str(Path(__file__).parent.parent))
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(BASE_DIR))
+
+from pypdf import PdfWriter
 
 from utils.logger import setup_logger
 from utils.path_picker import get_path_input
+from utils.pdf_utils import is_valid_pdf
+from utils.ui_helpers import confirm, print_banner
 
 logger = setup_logger()
 
-# Check if PyPDF2 is available
-try:
-    from PyPDF2 import PdfMerger
-    PYPDF_AVAILABLE = True
-except ImportError:
-    PYPDF_AVAILABLE = False
+
+def combine_pdfs_in_folder(folder_path, output_name):
+    folder = Path(folder_path)
+    pdf_files = sorted([f for f in folder.glob("*.pdf") if f.name != f"{output_name}.pdf"])
+
+    if len(pdf_files) < 2:
+        return False, "Need at least 2 PDF files to combine."
+
+    try:
+        merger = PdfWriter()
+        for pdf in pdf_files:
+            is_valid, _ = is_valid_pdf(pdf)
+            if is_valid:
+                merger.append(pdf)
+            else:
+                logger.warning(f"Skipping corrupt: {pdf.name}")
+
+        output_path = folder / f"{output_name}.pdf"
+        with open(output_path, "wb") as f:
+            merger.write(f)
+        merger.close()
+        return True, output_path
+    except Exception as e:
+        logger.error(f"PDF merge error: {e}")
+        return False, str(e)
+
+
+def get_options(interactive=True):
+    opts = {}
+    if interactive:
+        print_banner("PDF COMBINING TOOL")
+        opts["folder"] = get_path_input("Select folder containing PDFs", is_folder=True)
+        if not opts["folder"]:
+            return None
+        opts["output_name"] = input("Output filename [combined]: ").strip() or "combined"
+        out = opts["folder"] / f"{opts['output_name']}.pdf"
+        if out.exists() and not confirm(f"Overwrite {out.name}?"):
+            return None
+    return opts
+
+
+def execute(options, dry_run=False):
+    folder = Path(options["folder"])
+    output_name = options.get("output_name", "combined")
+    pdf_count = len(list(folder.glob("*.pdf")))
+
+    if dry_run:
+        return {"dry_run": True, "files": pdf_count, "output": f"{output_name}.pdf"}
+
+    success, result = combine_pdfs_in_folder(folder, output_name)
+    if success:
+        print(f"\n✅ Combined: {result}")
+        return {"success": True, "output": str(result)}
+    return {"error": result}
 
 
 def run():
-    """Combine multiple PDFs into one"""
-    print("\n" + "="*50)
-    print("📚 PDF COMBINING TOOL")
-    print("="*50 + "\n")
-    
-    if not PYPDF_AVAILABLE:
-        print("❌ PyPDF2 is not installed!")
-        print("💡 Install it with: pip install pypdf2\n")
-        return
-    
-    # Get folder path
-    folder_path = get_path_input("📂 Select folder with PDFs", allow_picker=True, is_folder=True)
-    
-    if not folder_path:
-        print("❌ No folder selected!\n")
-        return
-    
-    if not folder_path.is_dir():
-        print("❌ Invalid folder path!\n")
-        return
-    
-    # Find PDF files
-    pdf_files = sorted(folder_path.glob("*.pdf"))
-    
-    if len(pdf_files) < 2:
-        print("⚠️  Need at least 2 PDF files to combine!\n")
-        return
-    
-    # Display files
-    print(f"\n📄 Found {len(pdf_files)} PDF file(s):")
-    for idx, pdf in enumerate(pdf_files, 1):
-        print(f"   {idx}. {pdf.name}")
-    
-    # Get output name
-    print("\n" + "-"*50)
-    output_name = input("💾 Enter output filename (without .pdf): ").strip()
-    
-    if not output_name:
-        output_name = "combined"
-    
-    output_path = folder_path / f"{output_name}.pdf"
-    
-    # Check if output exists
-    if output_path.exists():
-        overwrite = input(f"⚠️  '{output_name}.pdf' exists. Overwrite? (y/n): ").strip().lower()
-        if overwrite != 'y':
-            print("❌ Operation cancelled.\n")
-            return
-    
-    # Combine PDFs
-    print("\n🔄 Combining PDFs...\n")
-    
-    try:
-        merger = PdfMerger()
-        
-        for pdf in pdf_files:
-            print(f"  📄 Adding: {pdf.name}")
-            merger.append(str(pdf))
-        
-        merger.write(str(output_path))
-        merger.close()
-        
-        print(f"\n✅ Successfully combined {len(pdf_files)} PDFs!")
-        print(f"📁 Output: {output_path}\n")
-        logger.info(f"Combined {len(pdf_files)} PDFs into {output_path}")
-        
-    except Exception as e:
-        print(f"\n❌ Error: {e}\n")
-        logger.error(f"PDF combine failed: {e}")
+    opts = get_options()
+    if opts:
+        execute(opts)
 
 
 if __name__ == "__main__":

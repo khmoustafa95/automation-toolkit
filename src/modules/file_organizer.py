@@ -18,10 +18,10 @@ logger = setup_logger()
 SIMILARITY_THRESHOLD = 80
 
 try:
-    from thefuzz import process, fuzz
-    THEFUZZ_AVAILABLE = True
+    from rapidfuzz import fuzz, process
+    FUZZ_AVAILABLE = True
 except ImportError:
-    THEFUZZ_AVAILABLE = False
+    FUZZ_AVAILABLE = False
 
 
 def get_base_name(filename):
@@ -188,8 +188,8 @@ def organize_files(source_folders, destination_root):
             
             # 2. Fuzzy match if no exact match
             else:
-                if not THEFUZZ_AVAILABLE:
-                    print(f"  ⏭️  [{file_idx}/{len(files)}] Skipped: {source_file.name} (thefuzz not available)")
+                if not FUZZ_AVAILABLE:
+                    print(f"  ⏭️  [{file_idx}/{len(files)}] Skipped: {source_file.name} (rapidfuzz not available)")
                     skipped_count += 1
                     continue
                 
@@ -263,15 +263,25 @@ def organize_files(source_folders, destination_root):
     logger.info(f"Organization complete: {moved_count} moved, {skipped_count} skipped, {error_count} errors")
 
 
+def get_options(interactive=True):
+    if interactive:
+        run()
+    return None
+
+
+def execute(options, dry_run=False):
+    return {"error": "Smart Organizer requires interactive CLI (menu option 7)"}
+
+
 def run():
     """Main entry point for the organizer"""
     print("\n" + "="*50)
     print("🗂️  SMART FILE ORGANIZER")
     print("="*50 + "\n")
     
-    if not THEFUZZ_AVAILABLE:
-        print("⚠️  thefuzz library not installed!")
-        print("💡 Install it with: pip install thefuzz\n")
+    if not FUZZ_AVAILABLE:
+        print("⚠️  rapidfuzz library not installed!")
+        print("💡 Install it with: pip install rapidfuzz\n")
         return
     
     # Get source folders
@@ -319,8 +329,7 @@ def run():
     organize_files(source_folders, destination_root)
     
     # Show statistics
-    print("\nShow statistics of destination folder? (y/n): ").strip()
-    if input().lower() == 'y':
+    if input("\nShow statistics of destination folder? (y/n): ").strip().lower() == 'y':
         print_statistics(destination_root)
     
     print("✅ Done!\n")

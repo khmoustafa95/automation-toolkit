@@ -1,141 +1,79 @@
-"""
-Batch PDF Page Extraction
-Extract the same pages from multiple PDFs in a folder
-"""
+"""Batch PDF Page Extraction — same pages from many PDFs."""
 
 from pathlib import Path
 import sys
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from utils.logger import setup_logger
 from utils.path_picker import get_path_input
-from utils.pdf_utils import parse_page_selection, is_valid_pdf, get_pdf_page_count
+from utils.pdf_utils import parse_page_selection, extract_pages_from_pdf, get_pdf_page_count
 from utils.file_utils import validate_folder_not_empty
-from PyPDF2 import PdfReader, PdfWriter
+from utils.ui_helpers import confirm, print_banner, print_summary
 
 logger = setup_logger()
 
 
+def get_options(interactive=True):
+    opts = {}
+    if interactive:
+        print_banner("BATCH PAGE EXTRACTION TOOL")
+        opts["input_folder"] = get_path_input("Select input folder (PDFs)", is_folder=True)
+        if not opts["input_folder"]:
+            return None
+        has_files, _, err = validate_folder_not_empty(opts["input_folder"], "*.pdf")
+        if not has_files:
+            print(err)
+            return None
+        opts["output_folder"] = get_path_input("Select output folder", is_folder=True)
+        if not opts["output_folder"]:
+            return None
+        sample = sorted(opts["input_folder"].glob("*.pdf"))[0]
+        max_pages = get_pdf_page_count(sample)
+        print(f"PDFs have up to {max_pages} page(s). Format: 1,3-5,8")
+        opts["pages"] = input("Pages to extract: ").strip()
+        opts["selected_pages"] = parse_page_selection(opts["pages"], max_pages)
+        if not opts["selected_pages"]:
+            print("No valid pages.")
+            return None
+        if not confirm(f"Extract {len(opts['selected_pages'])} page(s) from all PDFs?"):
+            return None
+    return opts
+
+
+def execute(options, dry_run=False):
+    input_folder = Path(options["input_folder"])
+    output_folder = Path(options["output_folder"])
+    selected_pages = options.get("selected_pages") or parse_page_selection(
+        options["pages"], get_pdf_page_count(sorted(input_folder.glob("*.pdf"))[0])
+    )
+    output_folder.mkdir(parents=True, exist_ok=True)
+
+    stats = {"processed": 0, "skipped": 0, "failed": 0}
+    pdf_files = sorted(input_folder.glob("*.pdf"))
+
+    if dry_run:
+        return {"dry_run": True, "files": len(pdf_files), "pages": selected_pages}
+
+    for pdf_file in pdf_files:
+        out_file = output_folder / pdf_file.name
+        ok, _, count = extract_pages_from_pdf(pdf_file, out_file, selected_pages)
+        if ok and count > 0:
+            stats["processed"] += 1
+        elif ok:
+            stats["skipped"] += 1
+        else:
+            stats["failed"] += 1
+
+    print_summary(stats)
+    logger.info(f"Batch extract: {stats}")
+    return stats
+
+
 def run():
-    """Extract same pages from multiple PDFs in a folder"""
-    print("\n" + "="*50)
-    print("📋 BATCH PAGE EXTRACTION TOOL")
-    print("="*50 + "\n")
-    
-    # Get input folder
-    input_path = get_path_input("📂 Select input folder (PDFs)", allow_picker=True, is_folder=True)
-    
-    if not input_path:
-        print("❌ No folder selected!\n")
-        return
-    
-    # Validate folder has PDFs
-    has_files, file_count, error_msg = validate_folder_not_empty(input_path, "*.pdf")
-    if not has_files:
-        print(error_msg + "\n")
-        return
-    
-    # Get output folder
-    output_path = get_path_input("💾 Select output folder", allow_picker=True, is_folder=True)
-    
-    if not output_path:
-        print("❌ No output folder selected!\n")
-        return
-    
-    try:
-        output_path.mkdir(parents=True, exist_ok=True)
-    except Exception as e:
-        print(f"❌ Cannot create output folder: {e}\n")
-        return
-    
-    # Find PDFs
-    pdf_files = sorted(input_path.glob("*.pdf"))
-    
-    print(f"\n📄 Found {len(pdf_files)} PDF file(s)")
-    
-    # Sample file to get page count
-    try:
-        max_pages = get_pdf_page_count(pdf_files[0])
-        print(f"📖 PDFs have up to {max_pages} page(s)")
-    except Exception as e:
-        print(f"❌ Error reading sample PDF: {e}\n")
-        logger.error(f"Failed to read sample PDF: {e}")
-        return
-    
-    # Get page selection
-    print("\n" + "-"*50)
-    print("💡 Enter page numbers to extract from ALL PDFs:")
-    print("   Format: '1,3,5' or '1-5' or '1,3-5,8'")
-    
-    pages_input = input("✏️  Pages: ").strip()
-    
-    # Use shared utility for page parsing
-    selected_pages = parse_page_selection(pages_input, max_pages)
-    
-    if not selected_pages:
-        print("❌ No valid pages specified!\n")
-        return
-    
-    print(f"\n📝 Will extract {len(selected_pages)} page(s): {sorted(selected_pages)}")
-    
-    # Confirm before processing
-    try:
-        confirm = input("Proceed? (y/n): ").strip().lower()
-        if confirm != 'y':
-            print("❌ Operation cancelled.\n")
-            return
-    except KeyboardInterrupt:
-        print("\n⚠️  Operation cancelled by user.\n")
-        return
-    
-    # Process all PDFs
-    print("\n🔄 Processing PDFs...\n")
-    processed_count = 0
-    skipped_count = 0
-    failed_count = 0
-    
-    for idx, pdf_file in enumerate(pdf_files, 1):
-        try:
-            reader = PdfReader(str(pdf_file))
-            total_pages = len(reader.pages)
-            
-            writer = PdfWriter()
-            pages_added = 0
-            
-            # Add selected pages
-            for page_num in sorted(selected_pages):
-                if page_num <= total_pages:
-                    writer.add_page(reader.pages[page_num - 1])  # Convert to 0-indexed
-                    pages_added += 1
-            
-            # Write output only if pages were added
-            if pages_added > 0:
-                output_file = output_path / pdf_file.name
-                with open(output_file, 'wb') as f:
-                    writer.write(f)
-                
-                print(f"  ✅ {idx}/{len(pdf_files)}: {pdf_file.name} ({pages_added} pages)")
-                processed_count += 1
-                logger.info(f"Extracted {pages_added}/{len(selected_pages)} pages from {pdf_file.name}")
-            else:
-                print(f"  ⏭️  {idx}/{len(pdf_files)}: {pdf_file.name} (no valid pages)")
-                skipped_count += 1
-                logger.info(f"Skipped {pdf_file.name} (no valid pages)")
-        
-        except Exception as e:
-            print(f"  ❌ {idx}/{len(pdf_files)}: {pdf_file.name} ({e})")
-            failed_count += 1
-            logger.error(f"Failed to extract from {pdf_file.name}: {e}")
-    
-    # Summary
-    print(f"\n{'='*50}")
-    print(f"🎉 Summary:")
-    print(f"  ✅ Processed: {processed_count}")
-    print(f"  ⏭️  Skipped:   {skipped_count}")
-    print(f"  ❌ Failed:    {failed_count}")
-    print(f"{'='*50}\n")
-    
-    logger.info(f"Batch extract: {processed_count} processed, {skipped_count} skipped, {failed_count} failed")
+    opts = get_options()
+    if opts:
+        execute(opts)
 
 
 if __name__ == "__main__":

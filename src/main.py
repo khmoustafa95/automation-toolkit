@@ -1,111 +1,97 @@
 #!/usr/bin/env python3
-"""
-NGO Automation Toolkit
-Main entry point - Interactive menu system
-"""
-
 import sys
 import os
+import importlib  # مضاف للتحميل الديناميكي
 from pathlib import Path
-
-# Add src to path
-sys.path.insert(0, str(Path(__file__).parent))
-
 from utils.logger import setup_logger
 
-# Import modules
-try:
-    from modules import pdf_rename, pdf_combine, pdf_extract_pages, pdf_extract_batch, pdf_rotate, pdf_split, file_organizer, folder_analyzer, folder_creator, file_renamer
-except ImportError as e:
-    print(f"❌ Error importing modules: {e}")
-    print("Make sure you're running from the project root!")
-    sys.exit(1)
+# إضافة مسار src لضمان عمل الاستيرادات بشكل صحيح
+BASE_DIR = Path(__file__).parent
+sys.path.insert(0, str(BASE_DIR))
 
 logger = setup_logger()
 
+# تعريف القائمة في مكان منفصل لتسهيل التعديل مستقبلاً
+MENU_OPTIONS = {
+    "1": ("📝 Rename PDFs", "modules.pdf_rename"),
+    "2": ("📚 Combine PDFs", "modules.pdf_combine"),
+    "3": ("✂️  Extract Pages", "modules.pdf_extract_pages"),
+    "4": ("📋 Batch Extract", "modules.pdf_extract_batch"),
+    "5": ("🔄 Rotate Pages", "modules.pdf_rotate"),
+    "6": ("📌 Split PDFs", "modules.pdf_split"),
+    "SEP1": (None, None),
+    "7": ("📄 Smart Organizer", "modules.file_organizer"),
+    "8": ("📊 Folder Analysis", "modules.folder_analyzer"),
+    "9": ("📁 Folder Creator", "modules.folder_creator"),
+    "10": ("📝 File Renamer", "modules.file_renamer"),
+    "11": ("🧠 Arabic Name Similarity", "modules.arabic_name_matcher"),
+    "SEP2": (None, None),
+    "0": ("🚪 Exit", None)
+}
 
 def clear_screen():
-    """Clear terminal screen"""
     os.system('cls' if os.name == 'nt' else 'clear')
 
-
 def display_menu():
-    """Display main menu and return script options"""
-    print("\n" + "="*60)
-    print("🤖  NGO AUTOMATION TOOLKIT")
-    print("="*60)
-    print("\n📂 PDF Operations:")
-    
-    # Define available scripts (easy to expand!)
-    scripts = {
-        "1": ("📝 Rename PDFs in batch", pdf_rename.run),
-        "2": ("📚 Combine multiple PDFs", pdf_combine.run),
-        "3": ("✂️  Extract pages from PDF", pdf_extract_pages.run),
-        "4": ("📋 Extract same pages from batch", pdf_extract_batch.run),
-        "5": ("🔄 Rotate pages in PDFs", pdf_rotate.run),
-        "6": ("📌 Split PDF into multiple files", pdf_split.run),
-        "": ("", None),  # Separator
-        "7": ("📄 Smart file organizer", file_organizer.run),
-        "8": ("📋 Analyze folder statistics", folder_analyzer.run),
-        "9": ("📁 Create folders from Excel", folder_creator.run),
-        "10": ("📝 Rename files from Excel", file_renamer.run),
-        "": ("", None),  # Separator
-        "0": ("🚪 Exit", None)
-    }
-    
-    for key, (name, _) in scripts.items():
-        if key == "":
-            print()  # Empty line
+    print(f"\n{'='*60}\n🤖  NGO AUTOMATION TOOLKIT\n{'='*60}")
+    for key, (name, _) in MENU_OPTIONS.items():
+        if key.startswith("SEP"):
+            print()
         else:
             print(f"  [{key}] {name}")
-    
-    print("\n" + "="*60)
-    return scripts
+    print("="*60)
 
+def run_module(module_path):
+    """تحميل السكربت وتشغيله ديناميكياً عند الطلب"""
+    try:
+        # تحميل الموديول فقط عند اختياره
+        module = importlib.import_module(module_path)
+        if hasattr(module, 'run'):
+            module.run()
+        else:
+            logger.error(f"❌ Module {module_path} has no run() function")
+    except ImportError as e:
+        logger.error(f"❌ Failed to load {module_path}: {e}")
+        print(f"❌ Error: Could not load the tool. {e}")
 
 def main():
-    """Main execution loop"""
     logger.info("🚀 Application started")
-    
     print("\n👋 Welcome to NGO Automation Toolkit!")
-    input("Press Enter to continue...")
+    print("  [G] Launch graphical UI  |  [Enter] Console menu")
+    choice = input("Choice: ").strip().lower()
+    if choice == "g":
+        from gui.app import main as gui_main
+        gui_main()
+        return
+    print()
     
     while True:
         clear_screen()
-        scripts = display_menu()
-        
+        display_menu()
         choice = input("\n👉 Select option: ").strip()
         
         if choice == "0":
-            clear_screen()
-            print("\n" + "="*60)
-            print("✅ Thank you for using NGO Automation Toolkit!")
-            print("💼 Have a productive day!")
-            print("="*60 + "\n")
-            logger.info("Application closed normally")
+            print("\n✅ Goodbye! Have a productive day!")
+            logger.info("Application closed")
             break
-        
-        if choice in scripts and scripts[choice][1]:
+            
+        if choice in MENU_OPTIONS and MENU_OPTIONS[choice][1]:
+            name, mod_path = MENU_OPTIONS[choice]
             try:
                 clear_screen()
-                scripts[choice][1]()  # Execute the script
-                logger.info(f"✅ Executed: {scripts[choice][0]}")
+                run_module(mod_path)
+                logger.info(f"✅ Executed: {name}")
             except KeyboardInterrupt:
-                print("\n\n⚠️  Operation cancelled.\n")
-                logger.info(f"Cancelled: {scripts[choice][0]}")
+                print("\n⚠️  Operation cancelled.")
             except Exception as e:
-                logger.error(f"❌ Error in {scripts[choice][0]}: {e}")
-                print(f"\n❌ Unexpected error: {e}\n")
+                logger.exception(f"💥 Critical error in {name}") # تسجيل الخطأ كاملاً للـ Debugging
+                print(f"\n❌ Unexpected error: {e}")
             
             input("\nPress Enter to return to menu...")
         else:
-            print("\n⚠️  Invalid option!")
-            input("Press Enter to continue...")
-
+            if choice != "0":
+                print("\n⚠️  Invalid option!")
+                input("Press Enter to continue...")
 
 if __name__ == "__main__":
-    try:
-        main()
-    except KeyboardInterrupt:
-        print("\n\n👋 Goodbye!\n")
-        logger.info("Application interrupted by user")
+    main()
